@@ -103,10 +103,10 @@ func samplePeriod() ([]Hour, time.Time, time.Time, *time.Location) {
 	var hs []Hour
 	for i := 0; i < 24; i++ {
 		t := start.Add(time.Duration(i) * time.Hour)
-		code := 3
-		if i%3 == 0 {
-			code = 61
-		}
+		// Код 61 (небольшой дождь) у всех часов: при коде 0–3 видимость
+		// принудительно поднимается до 10 км (см. VisEffective), и проверка
+		// видимости ниже потеряла бы смысл.
+		code := 61
 		temp := 15.0
 		if isDay(t, loc) {
 			temp = 19 + float64(i%4)
@@ -203,5 +203,27 @@ func TestVerify(t *testing.T) {
 	}
 	if len(FactLines(fa)) == 0 {
 		t.Error("FactLines пуст")
+	}
+}
+
+
+// TestVisEffective — поправка видимости при явлениях.
+// Модель отдаёт 640 м при коде 3 («облачно») — это не погода, а рассогласование.
+func TestVisEffective(t *testing.T) {
+	overcast := Hour{VisM: 640, HasVis: true, Code: 3, HasCode: true}
+	if got := VisEffective(overcast); got != VisMaxM {
+		t.Errorf("облачно 640 м → %v, ожидалось 10 км", got)
+	}
+	fog := Hour{VisM: 640, HasVis: true, Code: 45, HasCode: true}
+	if got := VisEffective(fog); got != 640 {
+		t.Errorf("туман 640 м → %v, ожидалось 640", got)
+	}
+	rain := Hour{VisM: 3000, HasVis: true, Code: 61, HasCode: true}
+	if got := VisEffective(rain); got != 3000 {
+		t.Errorf("дождь 3 км → %v, ожидалось 3000", got)
+	}
+	noCode := Hour{VisM: 2000, HasVis: true}
+	if got := VisEffective(noCode); got != 2000 {
+		t.Errorf("без кода → %v, ожидалось 2000", got)
 	}
 }

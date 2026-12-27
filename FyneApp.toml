@@ -2,5 +2,5 @@
 Icon = "Icon.png"
 Name = "NavHelper"
 ID = "ru.navhelper.app"
-Version = "4.3.1"
-Build = 45
+Version = "4.4.0"
+Build = 46

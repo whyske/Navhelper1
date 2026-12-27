@@ -106,6 +106,33 @@ func isDay(t time.Time, loc *time.Location) bool {
 
 func inPeriod(t, start, end time.Time) bool { return !t.Before(start) && t.Before(end) }
 
+// VisEffective — видимость часа с поправкой на явление.
+//
+// ═══════════════════════════════════════════════════════════════════════════
+//  ЗАЧЕМ ПОПРАВКА
+// ═══════════════════════════════════════════════════════════════════════════
+// Open-Meteo (модель ECMWF) в ночные часы нередко отдаёт видимость 500–900 м
+// при weather_code 0–3 — то есть «ясно / малооблачно / облачно», без тумана
+// и без осадков. В судовом журнале это выглядит абсурдно: «Пасмурно,
+// видимость 3,5 кбт». Такое значение — рассогласование внутри модели (низкая
+// видимость приходит из влажности, а код явления не выставляется), а не
+// реальная погода.
+//
+// Поэтому: если явления нет (код 0–3), видимость не может быть хуже 10 км —
+// в морской практике это «50 кбт и более». Если код указывает туман (45, 48)
+// или осадки (51+), значение модели берём как есть: там низкая видимость
+// законна.
+//
+// Функция используется и в прогнозе (Summarize), и в фактической погоде по
+// реанализу (SummarizeObserved), чтобы оба блока были согласованы.
+func VisEffective(h Hour) float64 {
+	v := h.VisM
+	if h.HasCode && h.Code >= 0 && h.Code <= 3 && v < VisMaxM {
+		return VisMaxM
+	}
+	return v
+}
+
 // Summarize сворачивает почасовой прогноз за период в прогноз для журнала.
 func Summarize(hours []Hour, start, end time.Time, loc *time.Location) Forecast {
 	f := Forecast{Start: start, End: end}
@@ -143,7 +170,11 @@ func Summarize(hours []Hour, start, end time.Time, loc *time.Location) Forecast 
 			// значение до 10 км ещё до статистики, то медиана упирается в
 			// потолок и получается «50 кбт и более», а минимум за сутки
 			// (один туманный час) даёт «5 кбт» даже при ясной погоде.
-			vis = append(vis, h.VisM)
+			//
+			// Плюс поправка VisEffective: модель иногда отдаёт 600–900 м
+			// при коде 0–3 (ясно/облачно, без тумана и осадков) — это
+			// рассогласование модели, а не погода.
+			vis = append(vis, VisEffective(h))
 		}
 		if h.HasTemp {
 			if isDay(h.T, loc) {
@@ -544,7 +575,7 @@ func SummarizeObserved(hours []Hour, sea []Hour, start, end time.Time, loc *time
 			gusts = append(gusts, h.Gust)
 		}
 		if h.HasVis {
-			minVis = math.Min(minVis, h.VisM)
+			minVis = math.Min(minVis, VisEffective(h))
 		}
 		if h.HasCode {
 			cl, ph := WMO(h.Code)

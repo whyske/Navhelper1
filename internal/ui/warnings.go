@@ -118,12 +118,17 @@ func newWarningsTab(a *App) *warningsTab {
 	btn := widget.NewButtonWithIcon("Обновить", theme.ViewRefreshIcon(), func() { t.refreshAsync(true) })
 	btn.Importance = widget.HighImportance
 
+	// Кнопка российских извещений с mil.ru (оригинальные PDF).
+	milBtn := widget.NewButtonWithIcon("ИМ РФ (mil.ru)", theme.DownloadIcon(), func() { t.openMilDocs() })
+	milBtn.Importance = widget.LowImportance
+
 	scroll := container.NewVScroll(t.issuesBox)
 
 	top := container.NewVBox(
 		bold("Извещения мореплавателям"),
 		t.regionSel,
 		container.NewBorder(nil, nil, nil, btn, t.filter),
+		milBtn,
 		t.status,
 		widget.NewSeparator(),
 	)

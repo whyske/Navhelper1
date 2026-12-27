@@ -6,6 +6,7 @@
 package ui
 
 import (
+	"encoding/json"
 	"fmt"
 	"image/color"
 	"sort"
@@ -292,6 +293,18 @@ func (t *weatherTab) fetch(daysBack int) ([]wjPeriod, error) {
 	}
 	liveH := merge(live, sea)
 	archH := merge(arch, seaPrev)
+
+	// Видимость для прошедших суток. В previous-runs Open-Meteo поле
+	// visibility_previous_day1 существует, но приходит пустым (проверено
+	// запросом: 96 значений, все null). Поэтому подмешиваем видимость из
+	// прогнозного API за те же даты — она уже загружена в observed
+	// (visibilityHistory). Без этого в прогнозе за прошедшие дни строка
+	// «Видимость» просто отсутствовала.
+	for i := range archH {
+		if o, ok := observed[archH[i].T]; ok && o.HasVis {
+			archH[i].VisM, archH[i].HasVis = o.VisM, true
+		}
+	}
 	var seaList []forecast.Hour
 	for _, h := range sea {
 		seaList = append(seaList, *h)
@@ -316,10 +329,16 @@ func (t *weatherTab) fetch(daysBack int) ([]wjPeriod, error) {
 		days = append(days, -i)
 	}
 
+	// Сохранённые прогнозы: по одному (самому свежему) на сутки.
+	// Нужны, чтобы прошедшие сутки показывали ТОТ прогноз, который был
+	// сделан, а не пересчёт из архива (он меняется задним числом).
+	snaps, _ := t.st.ForecastSnapshots(lat, lon, daysBack+5)
+
 	var out []wjPeriod
 	for _, d := range days {
 		s := start.AddDate(0, 0, d).UTC()
 		e := s.Add(24 * time.Hour)
+		dayKey := s.In(loc).Format("2006-01-02")
 		src, label := liveH, "ПРЕДСТОЯЩИЙ"
 		switch {
 		case d == 0:
@@ -327,7 +346,26 @@ func (t *weatherTab) fetch(daysBack int) ([]wjPeriod, error) {
 		case d < 0:
 			src, label = archH, "ПРОШЕДШИЙ"
 		}
-		f := forecast.Summarize(src, s, e, loc)
+
+		// Для прошедших суток берём сохранённый прогноз.
+		// Для текущих и будущих — считаем заново и сохраняем.
+		var f forecast.Forecast
+		usedSnap := false
+		if d < 0 {
+			if payload, ok := snaps[dayKey]; ok {
+				if err := json.Unmarshal([]byte(payload), &f); err == nil &&
+					(f.HasWind || f.HasSea || f.HasVis || f.HasCloud) {
+					usedSnap = true
+				}
+			}
+		}
+		if !usedSnap {
+			f = forecast.Summarize(src, s, e, loc)
+			// Сохраняем: для прошедших — чтобы зафиксировать, для текущих —
+			// чтобы обновлять, пока сутки ещё идут.
+			_ = t.st.SaveForecastSnapshot(dayKey, lat, lon, "open-meteo", f)
+		}
+
 		p := wjPeriod{Title: forecast.PeriodTitle(s, e, loc), Label: label, Forecast: forecast.ForecastLines(f)}
 		if d <= 0 {
 			// Факт: сначала METAR (приборные наблюдения), при его отсутствии —
